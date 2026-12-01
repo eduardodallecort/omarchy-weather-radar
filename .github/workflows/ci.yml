@@ -144,7 +144,8 @@ jobs:
       # and watches a socket, so the claim rests on what Qt does.
       # A response is only an answer to the question that was asked. This one
       # changes the city while a forecast request is in flight and reads the
-      # toast that comes out.
+      # toast that comes out; then, in a new session, changes it after a toast
+      # has landed, and the new city must be told too.
       - name: A forecast answers the question that was asked
         env:
           QT_QPA_PLATFORM: offscreen

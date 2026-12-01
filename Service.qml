@@ -149,7 +149,12 @@ Item {
   property string locationKey: ""
 
   onLocationChanged: {
-    var key = hasLocation ? location.latitude + "," + location.longitude + "|" + locationName : ""
+    // Read from `location` itself: `hasLocation` and `locationName` are
+    // bindings on it, and can still hold the old place while this runs. Built
+    // from them, the key is empty for the first place learned, and the first
+    // move after it reads as learning where we are.
+    var key = location && location.valid === true
+      ? location.latitude + "," + location.longitude + "|" + location.name : ""
     if (key === locationKey) return
 
     // Learning where we are is not the same as moving, and only the latter
@@ -1213,9 +1218,8 @@ Item {
   // this half is only the plumbing.
   //
   // Keyed off a binding rather than off `locationKey`: that one is written by
-  // the location change handler, which can run before the `hasLocation` binding
-  // it consults has been re-evaluated, leaving it empty for the life of a
-  // session. A binding is always current by the time a forecast lands.
+  // the location change handler, and startup can complete a check before the
+  // handler runs. A binding is always current by the time a forecast lands.
   readonly property string latchPlaceKey: hasLocation
     ? location.latitude + "," + location.longitude + "|" + locationName
     : ""
