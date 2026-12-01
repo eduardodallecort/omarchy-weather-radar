@@ -82,7 +82,21 @@ Item {
   // where no weather location was ever set, `~/.local/state/omarchy/settings/`
   // does not exist, so there is nothing to watch and the file appearing later
   // is invisible — hence reloadLocation() below and the retry beneath it.
-  property var location: ({ name: "", latitude: null, longitude: null, valid: false })
+  //
+  // With nothing stored, the stock widget reports for wherever geo.omarchy.org
+  // places this network, and the radar follows it there: `location` is the
+  // stored place, or that one when none is stored.
+  property var storedLocation: ({ name: "", latitude: null, longitude: null, valid: false })
+  property var detectedLocation: null
+  readonly property var location: RadarModel.effectiveLocation(storedLocation, detectedLocation)
+  readonly property bool locationStored: RadarModel.isStored(storedLocation)
+
+  // False until the file has been read once, found or not. The service is
+  // built before that, and "not read yet" is not "nothing stored": a lookup
+  // started then would ask the network about a machine that has a location
+  // stored. With no home there is no file to read, so this stays false and a
+  // session with no home stays without a location.
+  property bool locationRead: false
 
   readonly property bool hasLocation: location && location.valid === true
   readonly property string locationName: location ? location.name : ""
@@ -98,8 +112,14 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.location = RadarModel.parseLocationFile(text())
-    onLoadFailed: root.location = RadarModel.parseLocationFile("")
+    onLoaded: {
+      root.storedLocation = RadarModel.parseLocationFile(text())
+      root.locationRead = true
+    }
+    onLoadFailed: {
+      root.storedLocation = RadarModel.parseLocationFile("")
+      root.locationRead = true
+    }
   }
 
   // Re-read the file now rather than waiting to be told about it. Whoever
@@ -123,18 +143,96 @@ Item {
   // being without a location is otherwise an ordinary long-lived state —
   // clearing it from the panel, or storing a typed name with no coordinates —
   // and re-entering it should not restart rapid polling.
+  //
+  // It stops for a stored location only. The network's place is a location
+  // too, and stopping for it would strand the very machine this exists for.
   property int locationRetries: 0
   readonly property int locationRetryBurst: 24
 
   Timer {
     interval: root.locationRetries < root.locationRetryBurst ? 5000 : 60000
     repeat: true
-    running: !root.hasLocation
+    running: !root.storedLocation.valid
     triggeredOnStart: true
     onTriggered: {
       if (root.locationRetries < root.locationRetryBurst) root.locationRetries++
       locationFile.reload()
     }
+  }
+
+  // The network lookup, made while nothing is stored and something would use
+  // the answer: the alert, or a map that is open. With alerts off and the map
+  // closed nothing reads the location, so no lookup is made. One is made at
+  // once, then as RadarModel.nextDetectCheckMs says, since a laptop changes
+  // networks; a failure keeps the last place found.
+  property int detectFailures: 0
+  property real lastDetectCheckMs: 0
+
+  Timer {
+    id: detectTimer
+    interval: RadarModel.nextDetectCheckMs(root.detectFailures)
+    repeat: true
+    running: root.locationRead && !root.locationStored && (root.alertsEnabled || root.frameConsumers > 0)
+    triggeredOnStart: true
+    onTriggered: root.detectLocation(true)
+  }
+
+  // Every lookup passes through here, the map opening included. With a place
+  // in hand and the last lookup less than a minute old, none is made, which
+  // bounds what opening and closing the map can cost. With no place in hand,
+  // or while the timer's lookups are failing, there is no floor: opening the
+  // map again is asking to retry. Only the timer's own failures count toward
+  // its quick retries, so opening the map during an outage cannot use them up
+  // and leave the next timed lookup a quarter of an hour away. A timed tick
+  // that finds the map's lookup still in flight adopts it, or that lookup's
+  // failure would count for neither.
+  function detectLocation(timed) {
+    if (detectProc.running) {
+      if (timed === true) detectProc.timed = true
+      return
+    }
+    var now = Date.now()
+    // A lookup stamped in the future is a clock that moved; see refreshManifest.
+    if (lastDetectCheckMs > now) lastDetectCheckMs = 0
+    if (detectedLocation && detectFailures === 0 && lastDetectCheckMs > 0 && now - lastDetectCheckMs < minFetchGapMs) return
+    lastDetectCheckMs = now
+    detectProc.timed = timed === true
+    detectProc.answered = false
+    detectProc.command = RadarModel.detectCommand()
+    detectProc.running = true
+  }
+
+  Process {
+    id: detectProc
+
+    // See manifestProc. Nothing waits on this answer, but a fork that never
+    // happened is a failed lookup like any other, and is tried again as one.
+    property bool answered: false
+    property bool timed: false
+
+    onExited: function(exitCode) {
+      answered = true
+      root.applyDetectResponse(exitCode, detectOut.text)
+    }
+    onRunningChanged: {
+      if (running || answered) return
+      root.applyDetectResponse(-1, "")
+    }
+
+    stdout: StdioCollector { id: detectOut; waitForEnd: true }
+  }
+
+  function applyDetectResponse(exitCode, text) {
+    var detected = exitCode === 0 ? RadarModel.parseLocationFile(text) : null
+    if (!detected || !detected.valid) {
+      if (detectProc.timed) detectFailures++
+      return
+    }
+    detectFailures = 0
+    var current = detectedLocation
+    if (current && current.latitude === detected.latitude && current.longitude === detected.longitude
+        && current.name === detected.name) return
+    detectedLocation = detected
   }
 
   // Identity of the configured place, and the thing "changed" is measured
@@ -149,7 +247,12 @@ Item {
   property string locationKey: ""
 
   onLocationChanged: {
-    var key = hasLocation ? location.latitude + "," + location.longitude + "|" + locationName : ""
+    // Read from `location` itself: `hasLocation` and `locationName` are
+    // bindings on it, and can still hold the old place while this runs. Built
+    // from them, the key is empty for the first place learned, and the first
+    // move after it reads as learning where we are.
+    var key = location && location.valid === true
+      ? location.latitude + "," + location.longitude + "|" + location.name : ""
     if (key === locationKey) return
 
     // Learning where we are is not the same as moving, and only the latter
@@ -220,6 +323,9 @@ Item {
     refreshManifest()
     retryFailedTiles()
     scheduleManifestCheck()
+    // The network lookup is made again too: Qt's timers do not count time
+    // spent suspended, and a laptop wakes on other networks.
+    if (detectTimer.running) detectLocation()
     // The cache is emptied while the frame list is being asked for, rather
     // than after it answers.
     if (tileCacheState === "cold") clearTileCache()
@@ -1213,9 +1319,8 @@ Item {
   // this half is only the plumbing.
   //
   // Keyed off a binding rather than off `locationKey`: that one is written by
-  // the location change handler, which can run before the `hasLocation` binding
-  // it consults has been re-evaluated, leaving it empty for the life of a
-  // session. A binding is always current by the time a forecast lands.
+  // the location change handler, and startup can complete a check before the
+  // handler runs. A binding is always current by the time a forecast lands.
   readonly property string latchPlaceKey: hasLocation
     ? location.latitude + "," + location.longitude + "|" + locationName
     : ""

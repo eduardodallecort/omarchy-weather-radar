@@ -26,6 +26,7 @@ const everything = Object.values(source).join("\n")
 const PROCESSES = [
   { id: "manifestProc", file: "Service.qml", collects: true, builder: "manifestCommand" },
   { id: "forecastProc", file: "Service.qml", collects: true, builder: "forecastCommand" },
+  { id: "detectProc", file: "Service.qml", collects: true, builder: "detectCommand" },
   { id: "notifyProc", file: "Service.qml", collects: false, builder: null },
   // The radar tiles go to disk, not into the process. What is collected is
   // curl's own report, a line per tile in a format and with paths this plugin
@@ -91,8 +92,9 @@ test("every request carries a ceiling on bytes as well as on time", () => {
   // `--max-time` bounds how long a transfer may run, not how much it may
   // deliver: a host that answers fast enough can send as much as the link
   // carries for the whole window.
-  for (const name of ["manifestCommand", "geocodingCommand", "forecastCommand"]) {
+  for (const name of ["manifestCommand", "geocodingCommand", "forecastCommand", "detectCommand"]) {
     const command = name === "manifestCommand" ? RadarModel.manifestCommand()
+      : name === "detectCommand" ? RadarModel.detectCommand()
       : name === "geocodingCommand" ? RadarModel.geocodingCommand("x", 5)
       : RadarModel.forecastCommand([{ latitude: 0, longitude: 0 }], 4, 2)
 
@@ -138,6 +140,8 @@ test("the ceilings leave room above what the endpoints actually return", () => {
   assert.ok(RadarModel.MANIFEST_MAX_BYTES >= 766 * 10)
   assert.ok(RadarModel.GEOCODING_MAX_BYTES >= 1834 * 10)
   assert.ok(RadarModel.FORECAST_MAX_BYTES >= 9269 * 10)
+  // The network location, measured at 110 bytes.
+  assert.ok(RadarModel.DETECT_MAX_BYTES >= 110 * 10)
 })
 
 test("no request is built outside the library that puts the ceilings on", () => {

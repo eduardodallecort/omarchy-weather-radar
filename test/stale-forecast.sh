@@ -18,6 +18,12 @@
 # location while the first request is in flight, and reads what came out — both
 # the outlook the service holds and the toast it actually sent.
 #
+# A second run lets the first city's toast land before the move, to a city
+# with the same weather, written to the file and left to the watch as the
+# stock weather widget does it. The toast already sent was about the old city,
+# and the new one has not been reported on: unchecked, the latch carries across
+# the first move of a session, and the new city's toast never comes.
+#
 # Offline by construction: curl, omarchy-weather-location and
 # omarchy-notification-send are all replaced on PATH. Skips without `qs`;
 # RADAR_REQUIRE_QS makes that skip fatal, which is what CI sets.
@@ -40,9 +46,9 @@ fake omarchy-notification-send <<'FAKE'
 printf '%s\n' "$*" >> "$HOME/notifications.log"
 FAKE
 
-# Slow on purpose, and different per city. Reykjavik answers with drizzle,
-# Detroit with a downpour, so which response was applied is legible in the
-# outlook rather than having to be inferred.
+# Slow on purpose, and different per city. Reykjavik and Marmeleiro answer
+# with drizzle, Detroit with a downpour, so which response was applied is
+# legible in the outlook rather than having to be inferred.
 fake curl <<'FAKE'
 #!/usr/bin/env bash
 url=""
@@ -59,6 +65,8 @@ case "$url" in
   "hourly":{"time":["2026-08-30T10:00"],"cape":[0.0],"wind_gusts_10m":[5.0]}}]
 JSON
     ;;
+  # Anything else fails, the network lookup with it, so that the only places
+  # in play are the ones this test stores.
   *) exit 22 ;;
 esac
 FAKE
@@ -169,5 +177,90 @@ else
   cat "$log"
   failures=$((failures + 1))
 fi
+
+# ------------------------------------------- the first move after an alert
+
+cat > "$work/plugin/probe.qml" <<'PROBE'
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+ShellRoot {
+  id: harness
+
+  property int step: 0
+  property int movedAt: 0
+
+  function report(key, value) { console.log("PROBE " + key + "=" + value) }
+
+  Loader {
+    id: serviceLoader
+    source: Qt.resolvedUrl("Service.qml")
+    onStatusChanged: {
+      if (status === Loader.Error) harness.report("loaded", "error")
+      if (status === Loader.Ready && item) {
+        item.settings = {
+          alertsEnabled: true, alertRadiusKm: 100, alertMinIntensity: "Light",
+          colorScheme: "TITAN", defaultZoom: 7, smoothTiles: true,
+          showSnow: true, showLabel: false
+        }
+      }
+    }
+  }
+
+  Process { id: setReykjavik;  command: ["omarchy-weather-location", "--set", "Reykjavik", "64.1466,-21.9426"] }
+  Process { id: setMarmeleiro; command: ["omarchy-weather-location", "--set", "Marmeleiro", "-26.1478,-53.0272"] }
+
+  Timer {
+    interval: 600
+    repeat: true
+    running: true
+    onTriggered: {
+      harness.step++
+      var s = serviceLoader.item
+      var n = harness.step
+      if (!s) { harness.report("loaded", "no"); Qt.quit(); return }
+
+      if (n === 1) {
+        harness.report("loaded", "yes")
+        setReykjavik.running = true
+      } else if (n === 2) {
+        s.reloadLocation()
+      } else if (harness.movedAt === 0) {
+        // Reykjavik's alert, about two seconds after the reload.
+        if (s.notifiedLevel === 0 && n < 15) return
+        harness.report("first.notified", s.notifiedLevel > 0 ? "yes" : "no")
+        setMarmeleiro.running = true
+        harness.movedAt = n
+      } else if (n === harness.movedAt + 1) {
+        // Nothing but the watch: one change, and no later read to make up for
+        // a move that was not recognised as one.
+        harness.report("moved.name", s.locationName)
+      } else if (n === harness.movedAt + 8) {
+        Qt.quit()
+      }
+    }
+  }
+}
+PROBE
+
+home=$work/home-move
+mkdir -p "$home"
+run_qs 60 HOME="$home"
+
+if [[ $(value loaded) != "yes" ]]; then
+  echo "  FAIL  Service.qml did not load under Quickshell" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+
+log=$home/notifications.log
+[[ -f $log ]] || : > "$log"
+
+echo
+check "the first city's alert lands before the move" "yes"        "$(value first.notified)"
+check "the second city is the one the service holds" "Marmeleiro" "$(value moved.name)"
+check "the first city was told once"                 "1"          "$(grep -c Reykjavik "$log")"
+check "and the second city is told too"              "1"          "$(grep -c Marmeleiro "$log")"
 
 finish "stale forecast"

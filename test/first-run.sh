@@ -66,6 +66,9 @@ JSON
   *rainviewer.com*)
     echo '{"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1788000000,"path":"/v2/radar/x"}]}}'
     ;;
+  # Anything else fails, the network lookup with it, so that the empty home
+  # below is a machine with no location at all; what the lookup's answer does
+  # is test/auto-location.sh.
   *) exit 22 ;;
 esac
 FAKE
