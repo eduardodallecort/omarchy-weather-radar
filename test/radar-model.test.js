@@ -402,6 +402,30 @@ test("a name with no coordinates is a state of its own, not an empty one", () =>
   assert.strictEqual(RadarModel.locationState(null), "unset")
 })
 
+test("with nothing stored, the network's place stands in for one", () => {
+  // The stock weather widget reports for wherever the network lookup places
+  // this machine when no location is stored; the radar follows it there.
+  const stored = RadarModel.parseLocationFile(
+    JSON.stringify({ name: "Marmeleiro", latitude: -26.1478, longitude: -53.0272 }))
+  const named = RadarModel.parseLocationFile(JSON.stringify({ name: "Comsbao" }))
+  const unset = RadarModel.parseLocationFile("")
+  const detected = RadarModel.parseLocationFile(
+    JSON.stringify({ name: "Reykjavik", latitude: 64.1466, longitude: -21.9426, country: "IS" }))
+
+  assert.strictEqual(RadarModel.effectiveLocation(unset, detected), detected)
+  assert.strictEqual(RadarModel.effectiveLocation(stored, detected), stored)
+  // A typed name is still a choice; the network's guess does not replace it.
+  assert.strictEqual(RadarModel.effectiveLocation(named, detected), named)
+  assert.strictEqual(RadarModel.effectiveLocation(unset, null), unset)
+  assert.strictEqual(RadarModel.effectiveLocation(unset, unset), unset)
+
+  // Which is also what decides whether the network is asked at all.
+  assert.strictEqual(RadarModel.isStored(stored), true)
+  assert.strictEqual(RadarModel.isStored(named), true)
+  assert.strictEqual(RadarModel.isStored(unset), false)
+  assert.strictEqual(RadarModel.isStored(null), false)
+})
+
 test("coordinates that fail validation leave a name unresolved, not ready", () => {
   for (const bad of [{ name: "x", latitude: 91, longitude: 0 },
                      { name: "x", latitude: null, longitude: null },
@@ -431,6 +455,19 @@ test("a clock that has moved cannot put the next check off beyond one cycle", ()
   const latest = 1789250000
   // The newest frame reads as an hour in the future: the clock went back.
   assert.strictEqual(RadarModel.nextManifestCheckMs(latest, (latest - 3600) * 1000), 11 * 60000)
+})
+
+test("the network's place is looked up again every quarter of an hour", () => {
+  assert.strictEqual(RadarModel.nextDetectCheckMs(0), 15 * 60000)
+})
+
+test("a failed lookup is tried again a minute later, a few times, then every quarter hour", () => {
+  for (let failures = 1; failures <= RadarModel.DETECT_RETRY_BURST; failures++) {
+    assert.strictEqual(RadarModel.nextDetectCheckMs(failures), 60000, `after ${failures} failures`)
+  }
+  // A machine offline for the day costs four requests an hour, not sixty.
+  assert.strictEqual(RadarModel.nextDetectCheckMs(RadarModel.DETECT_RETRY_BURST + 1), 15 * 60000)
+  assert.strictEqual(RadarModel.nextDetectCheckMs(1000), 15 * 60000)
 })
 
 // ------------------------------------------------------------------ the manifest as input from outside

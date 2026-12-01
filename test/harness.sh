@@ -126,6 +126,9 @@ manifest_json() {
 #          429       RainViewer's rate limit
 #          timeout   nothing answered (exit 28, no status)
 #          parity    429 in even tile columns, a timeout in odd ones
+#
+# The network location is not RainViewer's: it is refused, and left out of
+# the log.
 fake_rainviewer() {
   tile_png "$work/tile.png"
   echo ok > "$work/plugin/mode"
@@ -139,6 +142,8 @@ here = "$work/plugin"
 mode = open(here + "/mode").read().strip()
 rules = [line.split() for line in open(here + "/rules") if len(line.split()) == 2]
 args = sys.argv[1:]
+if any("geo.omarchy.org" in a for a in args):
+    sys.exit(22)
 with open(here + "/calls.log", "a") as log:
     log.write(("batch " if "-o" in args else "manifest ") + mode + "\n")
 if "-o" not in args:

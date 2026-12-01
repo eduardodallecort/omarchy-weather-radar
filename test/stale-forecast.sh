@@ -65,6 +65,8 @@ case "$url" in
   "hourly":{"time":["2026-08-30T10:00"],"cape":[0.0],"wind_gusts_10m":[5.0]}}]
 JSON
     ;;
+  # Anything else fails, the network lookup with it, so that the only places
+  # in play are the ones this test stores.
   *) exit 22 ;;
 esac
 FAKE

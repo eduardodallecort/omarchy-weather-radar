@@ -236,7 +236,12 @@ The location lives in `~/.local/state/omarchy/settings/weather.json`, owned by
 omarchy-weather-location
 ```
 
-Clearing it returns the weather widget to IP auto-detection.
+Clearing it returns the weather widget to IP auto-detection, and the radar
+with it: with nothing stored, both work from wherever `geo.omarchy.org` places
+this network. The radar asks while alerts are on or the map is open, every 15
+minutes and again when the map opens. A location stored later wins at once.
+With a VPN up, the network's place is the VPN's exit, as it is for the stock
+widget, so alerts follow it until a location is stored.
 
 Pressing Enter on text that matched nothing saves it as a name, which is what
 the stock weather widget wants — it resolves names itself. The radar cannot: it
@@ -389,7 +394,7 @@ because a quiet plugin and a broken one look the same otherwise:
 | | |
 | --- | --- |
 | `off` | the switch is off |
-| `no location set` | nothing is stored to check |
+| `no location set` | nothing is stored, and the network lookup has not placed this machine yet |
 | `the saved location has no coordinates` | a name is stored, but nothing to centre or forecast on |
 | `starting…` | nothing has come back yet |
 | `checking…` | a request is in flight |
@@ -442,6 +447,7 @@ absolute half is what stays true for someone reading it later.
 
 - Radar imagery: [RainViewer](https://www.rainviewer.com) — best-effort, no SLA
 - Forecast and geocoding: [Open-Meteo](https://open-meteo.com)
+- Network location, while none is stored: Omarchy's `geo.omarchy.org`
 - Base map: [Natural Earth](https://www.naturalearthdata.com/) 1:10m and 1:50m,
   public domain, shipped with the plugin as `data/basemap.bin`
 
@@ -539,9 +545,9 @@ node --test
 
 They cover the projection, the RainViewer and Open-Meteo parsing, the alert
 bands and latch, the settings coercion, the frame selection, when the frame
-list is next asked for, the tile cache's names, commands, retry delays and
-notices, and the glyph codepoints. Some of them pin bugs that have already been
-fixed once.
+list and the network location are next asked for, the tile cache's names,
+commands, retry delays and notices, and the glyph codepoints. Some of them pin
+bugs that have already been fixed once.
 
 `test/streams.test.js` is a different kind of check: it holds the QML sources to
 a written-down inventory of everything that reaches the shell process, and to a
@@ -565,6 +571,7 @@ skip into a failure, which is what CI sets:
 
 ```bash
 ./test/first-run.sh      # a machine that has never set a weather location
+./test/auto-location.sh  # no location stored: the network's place, until one is stored
 ./test/stale-forecast.sh # a forecast answers the question that was asked
 ./test/basemap-steps.sh  # decoding the ground never stalls the shell
 ./test/tile-count.sh     # a radar layer counts the tiles it is still loading
@@ -583,6 +590,15 @@ holding it, and on a fresh machine that directory has never been created — so
 the first location ever written is invisible to the watch meant to notice it.
 What closes the gap is the panel calling `reloadLocation()` after a save, and
 nothing but this notices if that call is removed.
+
+`test/auto-location.sh` runs the service with nothing stored, against a fake
+lookup that counts every request. The network's place must become the
+location and what the alert is about, and a stored location must win, one
+stored from a terminal with nobody calling `reloadLocation()` included. The
+lookup must be made only while it is needed: not once a location is stored,
+never with a location stored at start, never with no home, and with alerts
+off only once the map opens. Opening the map during an outage must not use up
+the quick retries.
 
 `test/basemap-steps.sh` watches the thread that draws the shell while the
 real service decodes the ground, and fails on a stall: the decode runs in steps

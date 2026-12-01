@@ -171,7 +171,9 @@ Panel {
     editingLocation = true
     locationSuggestions = []
     suggestionIndex = 0
-    locationPicker.query = root.locationName
+    // The stored name only, as the stock widget does. The network's place in
+    // the field would be saved as a choice by an Enter that chose nothing.
+    locationPicker.query = root.radar && root.radar.locationStored ? root.locationName : ""
     Qt.callLater(function() { locationPicker.focusQuery() })
   }
 
